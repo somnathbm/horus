@@ -34,10 +34,11 @@ type Executor struct {
 	workerCount   int
 	queueCapacity int
 	evaluator     Evaluator
+	observer      Observer
 }
 
 // constructor
-func New(wc int, qc int, ev Evaluator) (*Executor, error) {
+func New(wc int, qc int, ev Evaluator, opts ...Option) (*Executor, error) {
 	if wc <= 0 {
 		return nil, fmt.Errorf("config error: %w", errNoWorkers)
 	}
@@ -48,11 +49,21 @@ func New(wc int, qc int, ev Evaluator) (*Executor, error) {
 		return nil, fmt.Errorf("config error: %w", errNoEvaluator)
 	}
 
-	return &Executor{
+	// default parameters
+	ex := &Executor{
 		workerCount:   wc,
 		queueCapacity: qc,
 		evaluator:     ev,
-	}, nil
+		observer:      &NoOpObserver{},
+	}
+
+	// iterate through optional parameters
+	for _, option := range opts {
+		option(ex)
+	}
+
+	// now return the final executor
+	return ex, nil
 }
 
 // worker function

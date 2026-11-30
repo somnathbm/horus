@@ -2,7 +2,6 @@ package executor
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -14,17 +13,17 @@ import (
 // a slow evaluator
 type slowEvaluator struct {
 	mu             sync.RWMutex
-	evaluationTime int
+	evaluationTime time.Duration
 	calls          map[string]int
 	status         health.WorkloadStatus
 	err            error
 }
 
 func (se *slowEvaluator) Evaluate(ctx context.Context, t target.Target) (health.WorkloadStatus, error) {
-	defer se.mu.Unlock()
-	time.Sleep(time.Duration(se.evaluationTime) * time.Millisecond)
+	time.Sleep(se.evaluationTime)
 
 	se.mu.Lock()
+	defer se.mu.Unlock()
 	se.calls[t.ID]++
 	return se.status, se.err
 }
@@ -88,7 +87,7 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// constructor
 			se := &slowEvaluator{
-				evaluationTime: 100,
+				evaluationTime: 100 * time.Millisecond,
 				calls:          make(map[string]int, cap(targets)),
 			}
 
@@ -111,10 +110,9 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 				totalTargetProcessedCount++
 			}
 			endTime := time.Since(startTime).Seconds()
-			fmt.Println("+++++++++")
-			fmt.Printf("Total duration: %fs\n", endTime)
-			fmt.Printf("Total evaluation: %d\n", se.TotalCallCount())
-			fmt.Printf("Total target processed: %d\n", totalTargetProcessedCount)
+			t.Logf("Total duration: %fs\n", endTime)
+			t.Logf("Total evaluation: %d\n", se.TotalCallCount())
+			t.Logf("Total target processed: %d\n", totalTargetProcessedCount)
 		})
 	}
 }
