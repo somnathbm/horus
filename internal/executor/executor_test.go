@@ -219,81 +219,63 @@ func TestExecutor_Constructor_Options(t *testing.T) {
 
 	// cases
 	tests := []struct {
-		name          string
-		constructorFn func() (*Executor, error)
-		wantError     error
-		wantObserver  Observer
+		name         string
+		opts         []Option
+		wantObserver Observer
 	}{
 		{
-			name: "no-option",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{})
-			},
-			wantError:    nil,
-			wantObserver: &noopObserver{},
+			name:         "no-option",
+			wantObserver: noopObserver{},
 		},
 		{
 			name: "custom-observer",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{}, WithObserver(to))
+			opts: []Option{
+				WithObserver(to),
 			},
-			wantError:    nil,
 			wantObserver: to,
 		},
 		{
 			name: "custom-observer-with-nil-param",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{}, WithObserver(nil))
+			opts: []Option{
+				WithObserver(nil),
 			},
-			wantError:    nil,
-			wantObserver: &noopObserver{},
+			wantObserver: noopObserver{},
 		},
 		{
 			name: "custom-observers-with-nil-param",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{}, WithObserver(to), WithObserver(nil))
+			opts: []Option{
+				WithObserver(to), WithObserver(nil),
 			},
-			wantError:    nil,
 			wantObserver: to,
 		},
 		{
 			name: "two-custom-observers",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{}, WithObserver(to), WithObserver(to2))
+			opts: []Option{
+				WithObserver(to), WithObserver(to2),
 			},
-			wantError:    nil,
 			wantObserver: to2,
 		},
 		{
-			name: "nil-option",
-			constructorFn: func() (*Executor, error) {
-				return New(2, 4, &fakeEvaluator{}, nil)
-			},
-			wantError:    nil,
-			wantObserver: &noopObserver{},
+			name:         "nil-option",
+			opts:         []Option{nil},
+			wantObserver: noopObserver{},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			executr, err := tc.constructorFn()
+			executr, err := New(2, 4, &fakeEvaluator{}, tc.opts...)
 
 			// assertions
-			// we expecting error
-			if tc.wantError != nil {
-
-			} else {
-				// we expecting success
-				if err != nil {
-					t.Fatalf("expecting nil error, but got %v", err)
-				}
-				// assert executor
-				if executr == nil {
-					t.Fatalf("expecting executor to be non-nil, but got nil")
-				}
-				if executr.observer != tc.wantObserver {
-					t.Errorf("expecting existing/default observer of %v, got %v", tc.wantObserver, executr.observer)
-				}
+			if err != nil {
+				t.Fatalf("expecting nil error, but got %v", err)
+			}
+			// assert executor
+			if executr == nil {
+				t.Fatalf("expecting executor to be non-nil, but got nil")
+			}
+			if executr.observer != tc.wantObserver {
+				t.Errorf("expecting existing/default observer of %v, got %v", tc.wantObserver, executr.observer)
 			}
 		})
 	}

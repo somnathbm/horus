@@ -54,7 +54,7 @@ func New(wc int, qc int, ev Evaluator, opts ...Option) (*Executor, error) {
 		workerCount:   wc,
 		queueCapacity: qc,
 		evaluator:     ev,
-		observer:      &noopObserver{},
+		observer:      noopObserver{},
 	}
 
 	// iterate through optional parameters
