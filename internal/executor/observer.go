@@ -1,27 +1,18 @@
 package executor
 
 import (
-	"sync"
 	"time"
 )
 
 type Observer interface {
-	ObserveProducerDuration()
-	// ObserveEnqueueLatency()
-	// ObserveQueueDepth()
+	ObserveProducerDuration(duration time.Duration)
+	ObserveEnqueueLatency(duration time.Duration)
+	ObserveQueueDepth(depth int)
 }
-
-type testObserver struct {
-	mu sync.Mutex
-
-	producerDuration time.Duration
-	totalEnqueueTime time.Duration
-	maxQueueDepth    int
-}
-
-func (t *testObserver) ObserveProducerDuration() {}
 
 // no-op implementation
-type NoOpObserver struct{}
+type noopObserver struct{}
 
-func (n *NoOpObserver) ObserveProducerDuration() {}
+func (n noopObserver) ObserveProducerDuration(duration time.Duration) {}
+func (n noopObserver) ObserveEnqueueLatency(duration time.Duration)   {}
+func (n noopObserver) ObserveQueueDepth(depth int)                    {}

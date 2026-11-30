@@ -10,6 +10,18 @@ import (
 	"github.com/somnathbm/horus/internal/target"
 )
 
+type testObserver struct {
+	// mu sync.Mutex
+
+	producerDuration time.Duration
+	totalEnqueueTime time.Duration
+	maxQueueDepth    int
+}
+
+func (t *testObserver) ObserveProducerDuration(duration time.Duration) {}
+func (t *testObserver) ObserveEnqueueLatency(duration time.Duration)   {}
+func (t *testObserver) ObserveQueueDepth(depth int)                    {}
+
 // a slow evaluator
 type slowEvaluator struct {
 	mu             sync.RWMutex

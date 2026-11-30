@@ -202,6 +202,103 @@ func TestExecutorConstructor(t *testing.T) {
 	}
 }
 
+// test constructor options
+func TestExecutor_Constructor_Options(t *testing.T) {
+	// test observer
+	to := &testObserver{
+		producerDuration: 100,
+		totalEnqueueTime: 30,
+		maxQueueDepth:    2,
+	}
+	// test observer
+	to2 := &testObserver{
+		producerDuration: 80,
+		totalEnqueueTime: 20,
+		maxQueueDepth:    2,
+	}
+
+	// cases
+	tests := []struct {
+		name          string
+		constructorFn func() (*Executor, error)
+		wantError     error
+		wantObserver  Observer
+	}{
+		{
+			name: "no-option",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{})
+			},
+			wantError:    nil,
+			wantObserver: &noopObserver{},
+		},
+		{
+			name: "custom-observer",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{}, WithObserver(to))
+			},
+			wantError:    nil,
+			wantObserver: to,
+		},
+		{
+			name: "custom-observer-with-nil-param",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{}, WithObserver(nil))
+			},
+			wantError:    nil,
+			wantObserver: &noopObserver{},
+		},
+		{
+			name: "custom-observers-with-nil-param",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{}, WithObserver(to), WithObserver(nil))
+			},
+			wantError:    nil,
+			wantObserver: to,
+		},
+		{
+			name: "two-custom-observers",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{}, WithObserver(to), WithObserver(to2))
+			},
+			wantError:    nil,
+			wantObserver: to2,
+		},
+		{
+			name: "nil-option",
+			constructorFn: func() (*Executor, error) {
+				return New(2, 4, &fakeEvaluator{}, nil)
+			},
+			wantError:    nil,
+			wantObserver: &noopObserver{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			executr, err := tc.constructorFn()
+
+			// assertions
+			// we expecting error
+			if tc.wantError != nil {
+
+			} else {
+				// we expecting success
+				if err != nil {
+					t.Fatalf("expecting nil error, but got %v", err)
+				}
+				// assert executor
+				if executr == nil {
+					t.Fatalf("expecting executor to be non-nil, but got nil")
+				}
+				if executr.observer != tc.wantObserver {
+					t.Errorf("expecting existing/default observer of %v, got %v", tc.wantObserver, executr.observer)
+				}
+			}
+		})
+	}
+}
+
 // test - all targets processed exactly once
 func TestExecutor_targetProcessedOnce(t *testing.T) {
 	// sample targets

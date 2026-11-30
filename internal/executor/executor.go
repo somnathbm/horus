@@ -54,12 +54,14 @@ func New(wc int, qc int, ev Evaluator, opts ...Option) (*Executor, error) {
 		workerCount:   wc,
 		queueCapacity: qc,
 		evaluator:     ev,
-		observer:      &NoOpObserver{},
+		observer:      &noopObserver{},
 	}
 
 	// iterate through optional parameters
 	for _, option := range opts {
-		option(ex)
+		if option != nil {
+			option(ex)
+		}
 	}
 
 	// now return the final executor
