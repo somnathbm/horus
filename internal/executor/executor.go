@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/somnathbm/horus/internal/health"
 	"github.com/somnathbm/horus/internal/target"
@@ -117,14 +118,27 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 
 	// producer
 	go func() {
-		defer close(targetQueue)
+		// defer close(targetQueue)
+
+		producerDurationStart := time.Now()
 		for _, target := range targets {
+			producerEnqueueDurationStart := time.Now()
 			select {
 			case <-ctx.Done():
 				return
 			case targetQueue <- target:
+				producerEnqueueDurationEnd := time.Since(producerEnqueueDurationStart)
+				ex.observer.ObserveEnqueueLatency(producerEnqueueDurationEnd)
+				ex.observer.ObserveQueueDepth(len(targetQueue))
 			}
 		}
+
+		cleanup := func() {
+			close(targetQueue)
+			producerDurationEnd := time.Since(producerDurationStart)
+			ex.observer.ObserveProducerDuration(producerDurationEnd)
+		}
+		defer cleanup()
 	}()
 
 	// consumer

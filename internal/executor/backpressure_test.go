@@ -10,17 +10,48 @@ import (
 	"github.com/somnathbm/horus/internal/target"
 )
 
+// test observer
 type testObserver struct {
-	// mu sync.Mutex
+	mu sync.Mutex
 
 	producerDuration time.Duration
 	totalEnqueueTime time.Duration
 	maxQueueDepth    int
 }
 
-func (t *testObserver) ObserveProducerDuration(duration time.Duration) {}
-func (t *testObserver) ObserveEnqueueLatency(duration time.Duration)   {}
-func (t *testObserver) ObserveQueueDepth(depth int)                    {}
+func (to *testObserver) ObserveProducerDuration(duration time.Duration) {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	to.producerDuration = duration
+}
+func (to *testObserver) ObserveEnqueueLatency(duration time.Duration) {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	to.totalEnqueueTime += duration
+}
+func (to *testObserver) ObserveQueueDepth(depth int) {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	to.maxQueueDepth = max(to.maxQueueDepth, depth)
+}
+
+// thread safe getters
+func (to *testObserver) getProducerDuration() time.Duration {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	return to.producerDuration
+}
+func (to *testObserver) getEnqueueLatency() time.Duration {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	return to.totalEnqueueTime
+}
+
+func (to *testObserver) getQueueDepth() int {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	return to.maxQueueDepth
+}
 
 // a slow evaluator
 type slowEvaluator struct {
@@ -103,7 +134,13 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 				calls:          make(map[string]int, cap(targets)),
 			}
 
-			excutr, err := New(2, tc.queueCapacity, se)
+			to := &testObserver{}
+			// options
+			opts := []Option{
+				WithObserver(to),
+			}
+
+			excutr, err := New(2, tc.queueCapacity, se, opts...)
 			if err != nil {
 				t.Fatalf("expecting nil error, but got %v", err)
 			}
@@ -125,6 +162,11 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 			t.Logf("Total duration: %fs\n", endTime)
 			t.Logf("Total evaluation: %d\n", se.TotalCallCount())
 			t.Logf("Total target processed: %d\n", totalTargetProcessedCount)
+
+			// additional metrics
+			t.Logf("Producer total duration: %v\n", to.getProducerDuration())
+			t.Logf("Producer total enqueue duration: %v\n", to.getEnqueueLatency())
+			t.Logf("Producer max queue occupancy: %v\n", to.getQueueDepth())
 		})
 	}
 }

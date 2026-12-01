@@ -4,9 +4,15 @@ import (
 	"time"
 )
 
+// metrics instrumentor
 type Observer interface {
+	// Time taken to dispatch all targets
 	ObserveProducerDuration(duration time.Duration)
+
+	// Total elapsed time spent attempting channel sends
 	ObserveEnqueueLatency(duration time.Duration)
+
+	// Highest observed number of buffered targets
 	ObserveQueueDepth(depth int)
 }
 
