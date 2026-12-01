@@ -116,6 +116,8 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 	targetQueue := make(chan target.Target, ex.queueCapacity)
 	var wg sync.WaitGroup
 
+	// tell waitgroups to also watch for producer
+	wg.Add(1)
 	// producer
 	go func() {
 		var producerDurationStart time.Time
@@ -125,6 +127,7 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 			producerDurationEnd := time.Since(producerDurationStart)
 			ex.observer.ObserveProducerDuration(producerDurationEnd)
 			close(targetQueue)
+			wg.Done()
 		}
 		defer cleanup()
 
