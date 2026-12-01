@@ -167,6 +167,20 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 			t.Logf("Producer total duration: %v\n", to.getProducerDuration())
 			t.Logf("Producer total enqueue duration: %v\n", to.getEnqueueLatency())
 			t.Logf("Producer max queue occupancy: %v\n", to.getQueueDepth())
+
+			// assertions
+			if se.TotalCallCount() != len(targets) {
+				t.Errorf("expecting %v total calls, got %v", len(targets), se.TotalCallCount())
+			}
+			if totalTargetProcessedCount != len(targets) {
+				t.Errorf("expecting %v result count, got %v", len(targets), totalTargetProcessedCount)
+			}
+			if to.getQueueDepth() > tc.queueCapacity {
+				t.Errorf("expecting max queue depth within capacity, got %v", to.getQueueDepth())
+			}
+			if to.getEnqueueLatency() > to.getProducerDuration() {
+				t.Errorf("expecting queue latency to be within producer duration, got %v", to.getEnqueueLatency())
+			}
 		})
 	}
 }
