@@ -118,9 +118,17 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 
 	// producer
 	go func() {
-		// defer close(targetQueue)
+		var producerDurationStart time.Time
 
-		producerDurationStart := time.Now()
+		// cleanup function
+		cleanup := func() {
+			producerDurationEnd := time.Since(producerDurationStart)
+			ex.observer.ObserveProducerDuration(producerDurationEnd)
+			close(targetQueue)
+		}
+		defer cleanup()
+
+		producerDurationStart = time.Now()
 		for _, target := range targets {
 			producerEnqueueDurationStart := time.Now()
 			select {
@@ -132,13 +140,6 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 				ex.observer.ObserveQueueDepth(len(targetQueue))
 			}
 		}
-
-		cleanup := func() {
-			close(targetQueue)
-			producerDurationEnd := time.Since(producerDurationStart)
-			ex.observer.ObserveProducerDuration(producerDurationEnd)
-		}
-		defer cleanup()
 	}()
 
 	// consumer
@@ -152,7 +153,17 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 	// co-ordinator
 	go func() {
 		wg.Wait()
-		close(resultCh)
+		// producer instrumentation is done, when queue is closed
+		// that means when queue is closed, its guaranteed that producer is done with instrumentation
+		// and its time to close the result channel as well
+		select {
+		case <-ctx.Done():
+			return
+		case _, ok := <-targetQueue:
+			if !ok {
+				close(resultCh)
+			}
+		}
 	}()
 
 	// process

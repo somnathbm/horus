@@ -9,10 +9,10 @@ type Observer interface {
 	// Time taken to dispatch all targets
 	ObserveProducerDuration(duration time.Duration)
 
-	// Total elapsed time spent attempting channel sends
+	// individual enqueue duration
 	ObserveEnqueueLatency(duration time.Duration)
 
-	// Highest observed number of buffered targets
+	// current sampled queue depth
 	ObserveQueueDepth(depth int)
 }
 
