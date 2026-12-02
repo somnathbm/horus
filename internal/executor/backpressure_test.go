@@ -184,3 +184,105 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 		})
 	}
 }
+
+// slow consumer test
+func TestBackpressure_SlowConsumer(t *testing.T) {
+	// 20 targets
+	targets := []target.Target{
+		{ID: "target01"},
+		{ID: "target02"},
+		{ID: "target03"},
+		{ID: "target04"},
+		{ID: "target05"},
+		{ID: "target06"},
+		{ID: "target07"},
+		{ID: "target08"},
+		{ID: "target09"},
+		{ID: "target10"},
+		{ID: "target11"},
+		{ID: "target12"},
+		{ID: "target13"},
+		{ID: "target14"},
+		{ID: "target15"},
+		{ID: "target16"},
+		{ID: "target17"},
+		{ID: "target18"},
+		{ID: "target19"},
+		{ID: "target20"},
+	}
+
+	// test cases
+	tests := []struct {
+		name          string
+		consumerDelay time.Duration
+	}{
+		{
+			name:          "fast-consumer",
+			consumerDelay: 0,
+		},
+		{
+			name:          "slow-consumer",
+			consumerDelay: 200,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// constructor
+			se := &slowEvaluator{
+				evaluationTime: 100 * time.Millisecond,
+				calls:          make(map[string]int, cap(targets)),
+			}
+
+			to := &testObserver{}
+			// options
+			opts := []Option{
+				WithObserver(to),
+			}
+
+			excutr, err := New(2, 2, se, opts...)
+			if err != nil {
+				t.Fatalf("expecting nil error, but got %v", err)
+			}
+			if excutr == nil {
+				t.Fatalf("expecting non-nil executor, but got nil")
+			}
+
+			// run
+			startTime := time.Now()
+			resultCh := excutr.Run(t.Context(), targets)
+
+			// metrics
+			totalTargetProcessedCount := 0
+
+			for range resultCh {
+				// simulate latency here
+				time.Sleep(tc.consumerDelay * time.Millisecond)
+				totalTargetProcessedCount++
+			}
+			endTime := time.Since(startTime).Seconds()
+			t.Logf("Total duration: %fs\n", endTime)
+			t.Logf("Total evaluation: %d\n", se.TotalCallCount())
+			t.Logf("Total target processed: %d\n", totalTargetProcessedCount)
+
+			// additional metrics
+			t.Logf("Producer total duration: %v\n", to.getProducerDuration())
+			t.Logf("Producer total enqueue duration: %v\n", to.getEnqueueLatency())
+			t.Logf("Producer max queue occupancy: %v\n", to.getQueueDepth())
+
+			// assertions
+			if se.TotalCallCount() != len(targets) {
+				t.Errorf("expecting %v total calls, got %v", len(targets), se.TotalCallCount())
+			}
+			if totalTargetProcessedCount != len(targets) {
+				t.Errorf("expecting %v result count, got %v", len(targets), totalTargetProcessedCount)
+			}
+			if to.getQueueDepth() > 2 {
+				t.Errorf("expecting max queue depth within capacity, got %v", to.getQueueDepth())
+			}
+			if to.getEnqueueLatency() > to.getProducerDuration() {
+				t.Errorf("expecting queue latency to be within producer duration, got %v", to.getEnqueueLatency())
+			}
+		})
+	}
+}
