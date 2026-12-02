@@ -178,6 +178,9 @@ func TestBackpressure_QueueCapacity(t *testing.T) {
 			if to.getQueueDepth() > tc.queueCapacity {
 				t.Errorf("expecting max queue depth within capacity, got %v", to.getQueueDepth())
 			}
+			if to.getProducerDuration() <= 0 {
+				t.Errorf("expecting positive producer duration, got %v", to.getProducerDuration())
+			}
 			if to.getEnqueueLatency() > to.getProducerDuration() {
 				t.Errorf("expecting queue latency to be within producer duration, got %v", to.getEnqueueLatency())
 			}
@@ -218,11 +221,11 @@ func TestBackpressure_SlowConsumer(t *testing.T) {
 	}{
 		{
 			name:          "fast-consumer",
-			consumerDelay: 0,
+			consumerDelay: 0 * time.Millisecond,
 		},
 		{
 			name:          "slow-consumer",
-			consumerDelay: 200,
+			consumerDelay: 200 * time.Millisecond,
 		},
 	}
 
@@ -257,7 +260,7 @@ func TestBackpressure_SlowConsumer(t *testing.T) {
 
 			for range resultCh {
 				// simulate latency here
-				time.Sleep(tc.consumerDelay * time.Millisecond)
+				time.Sleep(tc.consumerDelay)
 				totalTargetProcessedCount++
 			}
 			endTime := time.Since(startTime).Seconds()
@@ -279,6 +282,9 @@ func TestBackpressure_SlowConsumer(t *testing.T) {
 			}
 			if to.getQueueDepth() > 2 {
 				t.Errorf("expecting max queue depth within capacity, got %v", to.getQueueDepth())
+			}
+			if to.getProducerDuration() <= 0 {
+				t.Errorf("expecting positive producer duration, got %v", to.getProducerDuration())
 			}
 			if to.getEnqueueLatency() > to.getProducerDuration() {
 				t.Errorf("expecting queue latency to be within producer duration, got %v", to.getEnqueueLatency())
