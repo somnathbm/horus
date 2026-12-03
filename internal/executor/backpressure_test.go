@@ -17,6 +17,7 @@ type testObserver struct {
 	producerDuration time.Duration
 	totalEnqueueTime time.Duration
 	maxQueueDepth    int
+	dispatchCount    int
 }
 
 func (to *testObserver) ObserveProducerDuration(duration time.Duration) {
@@ -32,6 +33,7 @@ func (to *testObserver) ObserveEnqueueLatency(duration time.Duration) {
 func (to *testObserver) ObserveQueueDepth(depth int) {
 	to.mu.Lock()
 	defer to.mu.Unlock()
+	to.dispatchCount += 1
 	to.maxQueueDepth = max(to.maxQueueDepth, depth)
 }
 
@@ -51,6 +53,12 @@ func (to *testObserver) getQueueDepth() int {
 	to.mu.Lock()
 	defer to.mu.Unlock()
 	return to.maxQueueDepth
+}
+
+func (to *testObserver) getDispatchCount() int {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	return to.dispatchCount
 }
 
 // a slow evaluator
@@ -291,4 +299,71 @@ func TestBackpressure_SlowConsumer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBackpressure_Cancellation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+
+	// 3 targets
+	targets := []target.Target{
+		{ID: "target01"},
+		{ID: "target02"},
+		{ID: "target03"},
+	}
+
+	// blocking evaluator
+	be := &blockingEvaluator{
+		calls:   make(map[string]int, cap(targets)),
+		started: make(chan string),
+	}
+
+	to := &testObserver{}
+	// options
+	opts := []Option{
+		WithObserver(to),
+	}
+
+	excutr, err := New(1, 1, be, opts...)
+	if err != nil {
+		t.Fatalf("expecting nil error, but got %v", err)
+	}
+	if excutr == nil {
+		t.Fatalf("expecting non-nil executor, but got nil")
+	}
+
+	resultCh := excutr.Run(ctx, targets)
+
+	// wait until 1 target is in progress
+	for range 1 {
+		<-be.started
+	}
+
+	// assertion before cancellation
+	dispatchCount := to.getDispatchCount()
+
+	// assert exactly 2 target was dispatched
+	if dispatchCount != 2 {
+		t.Errorf("expecting 2 targets to be dispatched - 1 in being-processed; 1 enqueued. but got: %d", dispatchCount)
+	}
+
+	// assert exactly 1 evaluation count
+	evalCount := be.TotalCallCount()
+	if evalCount != 1 {
+		t.Errorf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
+	}
+
+	// cancel now
+	cancel()
+
+	totalResultCount := 0
+	for range resultCh {
+		totalResultCount++
+	}
+
+	// assert zero emitted target
+	if totalResultCount > 0 {
+		t.Errorf("expecting 0 emitted result after cancellation, got: %v", totalResultCount)
+	}
+
+	t.Logf("Producer total duration: %v\n", to.getProducerDuration())
 }
