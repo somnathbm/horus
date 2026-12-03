@@ -140,6 +140,7 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 				producerEnqueueDurationEnd := time.Since(producerEnqueueDurationStart)
 				ex.observer.ObserveEnqueueLatency(producerEnqueueDurationEnd)
 				ex.observer.ObserveQueueDepth(len(targetQueue))
+				ex.observer.ObserveNotify()
 			}
 		}
 	}()

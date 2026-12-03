@@ -66,11 +66,12 @@ func (be *blockingEvaluator) TotalCallCount() int {
 }
 
 func (be *blockingEvaluator) Evaluate(ctx context.Context, t target.Target) (health.WorkloadStatus, error) {
+	be.mu.Lock()
+	be.calls[t.ID]++
+	be.mu.Unlock()
+
 	select {
 	case be.started <- t.ID:
-		be.mu.Lock()
-		be.calls[t.ID]++
-		be.mu.Unlock()
 	case <-ctx.Done():
 		return health.WorkloadStatus{}, ctx.Err()
 	}

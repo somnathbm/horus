@@ -14,16 +14,19 @@ import (
 type testObserver struct {
 	mu sync.Mutex
 
-	producerDuration time.Duration
-	totalEnqueueTime time.Duration
-	maxQueueDepth    int
-	dispatchCount    int
+	producerDuration        time.Duration
+	totalEnqueueTime        time.Duration
+	maxQueueDepth           int
+	dispatchCount           int
+	producerCompletionCount int
+	beginAssertionCh        chan struct{}
 }
 
 func (to *testObserver) ObserveProducerDuration(duration time.Duration) {
 	to.mu.Lock()
 	defer to.mu.Unlock()
 	to.producerDuration = duration
+	to.producerCompletionCount++
 }
 func (to *testObserver) ObserveEnqueueLatency(duration time.Duration) {
 	to.mu.Lock()
@@ -33,8 +36,13 @@ func (to *testObserver) ObserveEnqueueLatency(duration time.Duration) {
 func (to *testObserver) ObserveQueueDepth(depth int) {
 	to.mu.Lock()
 	defer to.mu.Unlock()
-	to.dispatchCount += 1
 	to.maxQueueDepth = max(to.maxQueueDepth, depth)
+	to.dispatchCount += 1
+}
+func (to *testObserver) ObserveNotify() {
+	if to.getDispatchCount() == 2 {
+		close(to.beginAssertionCh)
+	}
 }
 
 // thread safe getters
@@ -59,6 +67,11 @@ func (to *testObserver) getDispatchCount() int {
 	to.mu.Lock()
 	defer to.mu.Unlock()
 	return to.dispatchCount
+}
+func (to *testObserver) getProducerCompletionCount() int {
+	to.mu.Lock()
+	defer to.mu.Unlock()
+	return to.producerCompletionCount
 }
 
 // a slow evaluator
@@ -317,7 +330,9 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		started: make(chan string),
 	}
 
-	to := &testObserver{}
+	to := &testObserver{
+		beginAssertionCh: make(chan struct{}),
+	}
 	// options
 	opts := []Option{
 		WithObserver(to),
@@ -333,10 +348,19 @@ func TestBackpressure_Cancellation(t *testing.T) {
 
 	resultCh := excutr.Run(ctx, targets)
 
-	// wait until 1 target is in progress
+	// wait for target to be in evaluating stage
 	for range 1 {
 		<-be.started
 	}
+
+	// assert exactly 1 evaluation count
+	evalCount := be.TotalCallCount()
+	if evalCount != 1 {
+		t.Errorf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
+	}
+
+	// pause here
+	<-to.beginAssertionCh
 
 	// assertion before cancellation
 	dispatchCount := to.getDispatchCount()
@@ -344,12 +368,6 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	// assert exactly 2 target was dispatched
 	if dispatchCount != 2 {
 		t.Errorf("expecting 2 targets to be dispatched - 1 in being-processed; 1 enqueued. but got: %d", dispatchCount)
-	}
-
-	// assert exactly 1 evaluation count
-	evalCount := be.TotalCallCount()
-	if evalCount != 1 {
-		t.Errorf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
 	}
 
 	// cancel now
@@ -364,6 +382,9 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	if totalResultCount > 0 {
 		t.Errorf("expecting 0 emitted result after cancellation, got: %v", totalResultCount)
 	}
-
-	t.Logf("Producer total duration: %v\n", to.getProducerDuration())
+	producerCompletionCount := to.getProducerCompletionCount()
+	// assert 1 producer completion cunt
+	if producerCompletionCount != 1 {
+		t.Errorf("expecting exactly 1 producer completion count, got: %d", producerCompletionCount)
+	}
 }
