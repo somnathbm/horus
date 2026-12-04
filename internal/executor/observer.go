@@ -14,8 +14,6 @@ type Observer interface {
 
 	// current sampled queue depth
 	ObserveQueueDepth(depth int)
-
-	ObserveNotify()
 }
 
 // no-op implementation
@@ -24,4 +22,3 @@ type noopObserver struct{}
 func (n noopObserver) ObserveProducerDuration(duration time.Duration) {}
 func (n noopObserver) ObserveEnqueueLatency(duration time.Duration)   {}
 func (n noopObserver) ObserveQueueDepth(depth int)                    {}
-func (n noopObserver) ObserveNotify()                                 {}

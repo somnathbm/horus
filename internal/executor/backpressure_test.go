@@ -19,7 +19,7 @@ type testObserver struct {
 	maxQueueDepth           int
 	dispatchCount           int
 	producerCompletionCount int
-	beginAssertionCh        chan struct{}
+	twoDispatchedCh         chan struct{}
 }
 
 func (to *testObserver) ObserveProducerDuration(duration time.Duration) {
@@ -38,10 +38,9 @@ func (to *testObserver) ObserveQueueDepth(depth int) {
 	defer to.mu.Unlock()
 	to.maxQueueDepth = max(to.maxQueueDepth, depth)
 	to.dispatchCount += 1
-}
-func (to *testObserver) ObserveNotify() {
-	if to.getDispatchCount() == 2 {
-		close(to.beginAssertionCh)
+	// only close channel if channel is initialized and 2 targets are dispatched
+	if to.twoDispatchedCh != nil && to.dispatchCount == 2 {
+		close(to.twoDispatchedCh)
 	}
 }
 
@@ -331,7 +330,7 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	}
 
 	to := &testObserver{
-		beginAssertionCh: make(chan struct{}),
+		twoDispatchedCh: make(chan struct{}),
 	}
 	// options
 	opts := []Option{
@@ -353,37 +352,36 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		<-be.started
 	}
 
-	// assert exactly 1 evaluation count
+	// assert - exactly 1 evaluation count
 	evalCount := be.TotalCallCount()
 	if evalCount != 1 {
-		t.Errorf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
+		t.Fatalf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
 	}
 
 	// pause here
-	<-to.beginAssertionCh
+	<-to.twoDispatchedCh
 
-	// assertion before cancellation
 	dispatchCount := to.getDispatchCount()
-
 	// assert exactly 2 target was dispatched
 	if dispatchCount != 2 {
-		t.Errorf("expecting 2 targets to be dispatched - 1 in being-processed; 1 enqueued. but got: %d", dispatchCount)
+		t.Fatalf("expecting 2 targets to be dispatched - 1 in being-processed; 1 enqueued. but got: %d", dispatchCount)
 	}
 
 	// cancel now
 	cancel()
 
 	totalResultCount := 0
+	// drain results
 	for range resultCh {
 		totalResultCount++
 	}
 
-	// assert zero emitted target
+	// assert - zero emitted target
 	if totalResultCount > 0 {
 		t.Errorf("expecting 0 emitted result after cancellation, got: %v", totalResultCount)
 	}
 	producerCompletionCount := to.getProducerCompletionCount()
-	// assert 1 producer completion cunt
+	// assert - 1 producer completion cunt
 	if producerCompletionCount != 1 {
 		t.Errorf("expecting exactly 1 producer completion count, got: %d", producerCompletionCount)
 	}
