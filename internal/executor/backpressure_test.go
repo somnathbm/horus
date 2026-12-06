@@ -330,6 +330,10 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	// context
 	ctx, cancel := context.WithCancel(t.Context())
 
+	// to protect evluation from being indefinitely blocked
+	watchdogCtx, stopWatchdog := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stopWatchdog()
+
 	// 3 targets
 	targets := []target.Target{
 		{ID: "target01"},
@@ -343,9 +347,8 @@ func TestBackpressure_Cancellation(t *testing.T) {
 
 	// constructor
 	be := &blockingEvaluator{
-		calls:          make(map[string]int, cap(targets)),
-		wg:             sync.WaitGroup{},
-		startAssertion: make(chan bool),
+		calls:   make(map[string]int, cap(targets)),
+		started: make(chan string),
 	}
 
 	to := &testObserver{
@@ -364,25 +367,25 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		t.Fatalf("expecting non-nil executor, but got nil")
 	}
 
-	// add 1 to counter, because we have 1 worker
-	be.wg.Add(workerCount)
-
 	// ============= 2. Run ===============
 	resultCh := excutr.Run(ctx, targets)
 
-	// ============= 3. Wait until worker is finished ===============
-	be.wg.Wait()
+	// ============= 3. Sync to worker routine's do-test signal ===============
+	for range 1 {
+		select {
+		case <-be.started:
+		case <-watchdogCtx.Done():
+			t.Fatal("timed out waiting for evaluation to start")
+		}
+	}
 
-	// worker eventually finishes
-	// ============= 4. main get blocked for worker's start assertion read signal ============
-
-	// ============= 5. Begin pre-cancellation assertion ==============
+	// ============= 4. Begin pre-cancellation assertion ==============
 	// assert - 1 target is curently being evaluated
 	if calls := be.TotalCallCount(); calls != 1 {
 		t.Fatalf("expecting exactly 1 in-progress target, got %v", calls)
 	}
 
-	// ============ 6. main is again blocked to let producer routine complete first ============
+	// ============ 5. Block test goroutine to let producer routine complete first ============
 	<-to.twoDispatchedCh
 
 	// assert - 2 targets are correctly dispatched
@@ -397,13 +400,12 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	if prodCompletionCount := to.getProducerCompletionCount(); prodCompletionCount != 0 {
 		t.Fatalf("expecting 0 producer completion count, got %v", prodCompletionCount)
 	}
-	close(be.startAssertion)
-	// twoDispatchedCh channel eventually get closed inside producer routine after 2 dispatch
+	// twoDispatchedCh channel eventually get closed inside producer routine after 2 dispatch count
 
-	// =========== 7. Cancel context ===================
+	// =========== 6. Cancel context ===================
 	cancel()
 
-	// =========== 8. Continue draining resultCh ================
+	// =========== 7. Continue draining resultCh ================
 	totalResultCount := 0
 	for range resultCh {
 		totalResultCount++
@@ -414,11 +416,11 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	if totalResultCount != 0 {
 		t.Errorf("expecting no emitted results, got: %d", totalResultCount)
 	}
-	// assert - 1 target is curently being evaluated
+	// assert - 1 target evaluation count
 	if calls := be.TotalCallCount(); calls != 1 {
 		t.Fatalf("expecting exactly 1 in-progress target, got %v", calls)
 	}
-	// assert - 2 targets are correctly dispatched
+	// assert - 2 targets were correctly dispatched
 	if dspatchCount := to.getDispatchCount(); dspatchCount != 2 {
 		t.Fatalf("expecting exactly 2 dispatched targets, got %v", dspatchCount)
 	}
@@ -426,12 +428,8 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	if maxQOccupancy := to.getQueueDepth(); maxQOccupancy != 1 {
 		t.Fatalf("expecting max 1 queue occupancy, got %v", maxQOccupancy)
 	}
-	// assert - producer duration reported exactly once
+	// assert - producer completion reported exactly once
 	if prodCompletionCount := to.getProducerCompletionCount(); prodCompletionCount != 1 {
 		t.Errorf("expecting exactly 1 producer completion, got: %d", prodCompletionCount)
-	}
-	// assert - resultCh is closed after cancelation
-	if _, ok := <-resultCh; ok {
-		t.Errorf("expecting resultCh to be closed, got opened")
 	}
 }
