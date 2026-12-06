@@ -372,12 +372,10 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	resultCh := excutr.Run(ctx, targets)
 
 	// ============= 3. Sync to worker routine's do-test signal ===============
-	for range 1 {
-		select {
-		case <-be.started:
-		case <-watchdogCtx.Done():
-			t.Fatal("timed out waiting for evaluation to start")
-		}
+	select {
+	case <-be.started:
+	case <-watchdogCtx.Done():
+		t.Fatal("timed out waiting for evaluation to start")
 	}
 
 	// ============= 4. Begin pre-cancellation assertion ==============
@@ -412,8 +410,18 @@ func TestBackpressure_Cancellation(t *testing.T) {
 
 	// =========== 7. Continue draining resultCh ================
 	totalResultCount := 0
-	for range resultCh {
-		totalResultCount++
+
+drainLoop:
+	for {
+		select {
+		case _, ok := <-resultCh:
+			if !ok {
+				break drainLoop
+			}
+			totalResultCount++
+		case <-watchdogCtx.Done():
+			t.Fatal("timed out waiting for evaluation to start")
+		}
 	}
 
 	// ========== 8. post-cancellation assertion ===============
@@ -423,7 +431,7 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	}
 	// assert - 1 target evaluation count
 	if calls := be.TotalCallCount(); calls != 1 {
-		t.Fatalf("expecting exactly 1 in-progress target, got %v", calls)
+		t.Fatalf("expecting exactly 1 evaluation invocation.	, got %v", calls)
 	}
 	// assert - 2 targets were correctly dispatched
 	if dspatchCount := to.getDispatchCount(); dspatchCount != 2 {
