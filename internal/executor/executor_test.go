@@ -52,6 +52,9 @@ type blockingEvaluator struct {
 	mu      sync.RWMutex
 	calls   map[string]int
 	started chan string
+
+	wg             sync.WaitGroup
+	startAssertion chan bool
 }
 
 func (be *blockingEvaluator) TotalCallCount() int {
@@ -66,16 +69,19 @@ func (be *blockingEvaluator) TotalCallCount() int {
 }
 
 func (be *blockingEvaluator) Evaluate(ctx context.Context, t target.Target) (health.WorkloadStatus, error) {
+	// make the calls increment irrespective of channel opeation
 	be.mu.Lock()
 	be.calls[t.ID]++
 	be.mu.Unlock()
+	be.wg.Done()
 
 	select {
 	case be.started <- t.ID:
+	case <-be.startAssertion:
 	case <-ctx.Done():
 		return health.WorkloadStatus{}, ctx.Err()
 	}
-	<-ctx.Done()
+	// <-ctx.Done()
 	return health.WorkloadStatus{}, ctx.Err()
 }
 
@@ -545,6 +551,7 @@ func TestExecutor_midRunCancellation(t *testing.T) {
 	be := &blockingEvaluator{
 		calls:   make(map[string]int, cap(targets)),
 		started: make(chan string),
+		wg:      sync.WaitGroup{},
 	}
 
 	excutr, err := New(3, 5, be)
@@ -555,8 +562,10 @@ func TestExecutor_midRunCancellation(t *testing.T) {
 		t.Fatalf("expecting non-nil executor, but got nil")
 	}
 
+	be.wg.Add(3)
 	// run
 	resultCh := excutr.Run(ctx, targets)
+	be.wg.Wait()
 
 	// wait until 3 evaluation has started
 	for range 3 {

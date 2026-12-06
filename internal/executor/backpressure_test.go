@@ -14,12 +14,15 @@ import (
 type testObserver struct {
 	mu sync.Mutex
 
-	producerDuration        time.Duration
-	totalEnqueueTime        time.Duration
-	maxQueueDepth           int
+	// main metrics
+	producerDuration time.Duration
+	totalEnqueueTime time.Duration
+	maxQueueDepth    int
+
+	// test only counters/signals
 	dispatchCount           int
 	producerCompletionCount int
-	twoDispatchedCh         chan struct{}
+	twoDispatchedCh         chan struct{} // to signal main to wait
 }
 
 func (to *testObserver) ObserveProducerDuration(duration time.Duration) {
@@ -313,8 +316,19 @@ func TestBackpressure_SlowConsumer(t *testing.T) {
 	}
 }
 
+/*
+Cancellation under blocking producer backpressure / saturation.
+Test objective - graceful pipeline termination under cancellation in backpressure.
+Test sequence:
+ 1. block main -> assert evaluate have 1 in-progress target
+ 2. block main -> assert 2 targets are dispatched
+ 3. cancel
+ 4. assert pipeline shutdown
+*/
 func TestBackpressure_Cancellation(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	// ============= 1. Set up ===============
+	// context
+	ctx, cancel := context.WithCancel(t.Context())
 
 	// 3 targets
 	targets := []target.Target{
@@ -323,10 +337,15 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		{ID: "target03"},
 	}
 
-	// blocking evaluator
+	// test params
+	workerCount := 1   // <- only 1 worker can pickup incoming target
+	queueCapacity := 1 // <- only 1 pending target can be buffered i.e. 1 -> in-process; 1 -> buffered; 1 -> waiting
+
+	// constructor
 	be := &blockingEvaluator{
-		calls:   make(map[string]int, cap(targets)),
-		started: make(chan string),
+		calls:          make(map[string]int, cap(targets)),
+		wg:             sync.WaitGroup{},
+		startAssertion: make(chan bool),
 	}
 
 	to := &testObserver{
@@ -337,7 +356,7 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		WithObserver(to),
 	}
 
-	excutr, err := New(1, 1, be, opts...)
+	excutr, err := New(workerCount, queueCapacity, be, opts...)
 	if err != nil {
 		t.Fatalf("expecting nil error, but got %v", err)
 	}
@@ -345,44 +364,74 @@ func TestBackpressure_Cancellation(t *testing.T) {
 		t.Fatalf("expecting non-nil executor, but got nil")
 	}
 
+	// add 1 to counter, because we have 1 worker
+	be.wg.Add(workerCount)
+
+	// ============= 2. Run ===============
 	resultCh := excutr.Run(ctx, targets)
 
-	// wait for target to be in evaluating stage
-	for range 1 {
-		<-be.started
+	// ============= 3. Wait until worker is finished ===============
+	be.wg.Wait()
+
+	// worker eventually finishes
+	// ============= 4. main get blocked for worker's start assertion read signal ============
+
+	// ============= 5. Begin pre-cancellation assertion ==============
+	// assert - 1 target is curently being evaluated
+	if calls := be.TotalCallCount(); calls != 1 {
+		t.Fatalf("expecting exactly 1 in-progress target, got %v", calls)
 	}
 
-	// assert - exactly 1 evaluation count
-	evalCount := be.TotalCallCount()
-	if evalCount != 1 {
-		t.Fatalf("expecting exactly 1 target to entered evaluation, got: %v", evalCount)
-	}
-
-	// pause here
+	// ============ 6. main is again blocked to let producer routine complete first ============
 	<-to.twoDispatchedCh
 
-	dispatchCount := to.getDispatchCount()
-	// assert exactly 2 target was dispatched
-	if dispatchCount != 2 {
-		t.Fatalf("expecting 2 targets to be dispatched - 1 in being-processed; 1 enqueued. but got: %d", dispatchCount)
+	// assert - 2 targets are correctly dispatched
+	if dspatchCount := to.getDispatchCount(); dspatchCount != 2 {
+		t.Fatalf("expecting exactly 2 dispatched targets, got %v", dspatchCount)
 	}
+	// assert - max 1 queue occupancy
+	if maxQOccupancy := to.getQueueDepth(); maxQOccupancy != 1 {
+		t.Fatalf("expecting max 1 queue occupancy, got %v", maxQOccupancy)
+	}
+	// assert - 0 producer completion count
+	if prodCompletionCount := to.getProducerCompletionCount(); prodCompletionCount != 0 {
+		t.Fatalf("expecting 0 producer completion count, got %v", prodCompletionCount)
+	}
+	close(be.startAssertion)
+	// twoDispatchedCh channel eventually get closed inside producer routine after 2 dispatch
 
-	// cancel now
+	// =========== 7. Cancel context ===================
 	cancel()
 
+	// =========== 8. Continue draining resultCh ================
 	totalResultCount := 0
-	// drain results
 	for range resultCh {
 		totalResultCount++
 	}
 
-	// assert - zero emitted target
-	if totalResultCount > 0 {
-		t.Errorf("expecting 0 emitted result after cancellation, got: %v", totalResultCount)
+	// ========== 8. post-cancellation assertion ===============
+	// assert - zero emitted results
+	if totalResultCount != 0 {
+		t.Errorf("expecting no emitted results, got: %d", totalResultCount)
 	}
-	producerCompletionCount := to.getProducerCompletionCount()
-	// assert - 1 producer completion cunt
-	if producerCompletionCount != 1 {
-		t.Errorf("expecting exactly 1 producer completion count, got: %d", producerCompletionCount)
+	// assert - 1 target is curently being evaluated
+	if calls := be.TotalCallCount(); calls != 1 {
+		t.Fatalf("expecting exactly 1 in-progress target, got %v", calls)
+	}
+	// assert - 2 targets are correctly dispatched
+	if dspatchCount := to.getDispatchCount(); dspatchCount != 2 {
+		t.Fatalf("expecting exactly 2 dispatched targets, got %v", dspatchCount)
+	}
+	// assert - max 1 queue occupancy
+	if maxQOccupancy := to.getQueueDepth(); maxQOccupancy != 1 {
+		t.Fatalf("expecting max 1 queue occupancy, got %v", maxQOccupancy)
+	}
+	// assert - producer duration reported exactly once
+	if prodCompletionCount := to.getProducerCompletionCount(); prodCompletionCount != 1 {
+		t.Errorf("expecting exactly 1 producer completion, got: %d", prodCompletionCount)
+	}
+	// assert - resultCh is closed after cancelation
+	if _, ok := <-resultCh; ok {
+		t.Errorf("expecting resultCh to be closed, got opened")
 	}
 }
