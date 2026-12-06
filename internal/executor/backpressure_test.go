@@ -388,7 +388,7 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	select {
 	case <-to.twoDispatchedCh:
 	case <-watchdogCtx.Done():
-		t.Fatal("timed out waiting for evaluation to start")
+		t.Fatal("timed out waiting for 2 targets to be dispatched dignal")
 	}
 
 	// assert - 2 targets are correctly dispatched
@@ -420,7 +420,7 @@ drainLoop:
 			}
 			totalResultCount++
 		case <-watchdogCtx.Done():
-			t.Fatal("timed out waiting for evaluation to start")
+			t.Fatal("timed out waiting for resultCh")
 		}
 	}
 
