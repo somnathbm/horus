@@ -329,8 +329,9 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	// ============= 1. Set up ===============
 	// context
 	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 
-	// to protect evluation from being indefinitely blocked
+	// to protect other signal reads from being indefinitely blocked
 	watchdogCtx, stopWatchdog := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopWatchdog()
 
@@ -386,7 +387,11 @@ func TestBackpressure_Cancellation(t *testing.T) {
 	}
 
 	// ============ 5. Block test goroutine to let producer routine complete first ============
-	<-to.twoDispatchedCh
+	select {
+	case <-to.twoDispatchedCh:
+	case <-watchdogCtx.Done():
+		t.Fatal("timed out waiting for evaluation to start")
+	}
 
 	// assert - 2 targets are correctly dispatched
 	if dspatchCount := to.getDispatchCount(); dspatchCount != 2 {
