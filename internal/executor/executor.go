@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/somnathbm/horus/internal/health"
 	"github.com/somnathbm/horus/internal/target"
@@ -34,10 +35,11 @@ type Executor struct {
 	workerCount   int
 	queueCapacity int
 	evaluator     Evaluator
+	observer      Observer
 }
 
 // constructor
-func New(wc int, qc int, ev Evaluator) (*Executor, error) {
+func New(wc int, qc int, ev Evaluator, opts ...Option) (*Executor, error) {
 	if wc <= 0 {
 		return nil, fmt.Errorf("config error: %w", errNoWorkers)
 	}
@@ -48,11 +50,23 @@ func New(wc int, qc int, ev Evaluator) (*Executor, error) {
 		return nil, fmt.Errorf("config error: %w", errNoEvaluator)
 	}
 
-	return &Executor{
+	// default parameters
+	ex := &Executor{
 		workerCount:   wc,
 		queueCapacity: qc,
 		evaluator:     ev,
-	}, nil
+		observer:      noopObserver{},
+	}
+
+	// iterate through optional parameters
+	for _, option := range opts {
+		if option != nil {
+			option(ex)
+		}
+	}
+
+	// now return the final executor
+	return ex, nil
 }
 
 // worker function
@@ -102,14 +116,30 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 	targetQueue := make(chan target.Target, ex.queueCapacity)
 	var wg sync.WaitGroup
 
+	// tell waitgroups to also watch for producer
+	wg.Add(1)
 	// producer
 	go func() {
-		defer close(targetQueue)
+		producerDurationStart := time.Now()
+
+		// cleanup function
+		cleanup := func() {
+			producerDurationEnd := time.Since(producerDurationStart)
+			ex.observer.ObserveProducerDuration(producerDurationEnd)
+			close(targetQueue)
+			wg.Done()
+		}
+		defer cleanup()
+
 		for _, target := range targets {
+			producerEnqueueDurationStart := time.Now()
 			select {
 			case <-ctx.Done():
 				return
 			case targetQueue <- target:
+				producerEnqueueDurationEnd := time.Since(producerEnqueueDurationStart)
+				ex.observer.ObserveEnqueueLatency(producerEnqueueDurationEnd)
+				ex.observer.ObserveQueueDepth(len(targetQueue))
 			}
 		}
 	}()
@@ -125,6 +155,9 @@ func (ex *Executor) Run(ctx context.Context, targets []target.Target) <-chan Res
 	// co-ordinator
 	go func() {
 		wg.Wait()
+		// producer instrumentation is done, when queue is closed
+		// that means when queue is closed, its guaranteed that producer is done with instrumentation
+		// and its time to close the result channel as well
 		close(resultCh)
 	}()
 

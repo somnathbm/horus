@@ -66,14 +66,17 @@ func (be *blockingEvaluator) TotalCallCount() int {
 }
 
 func (be *blockingEvaluator) Evaluate(ctx context.Context, t target.Target) (health.WorkloadStatus, error) {
+	// make the calls increment irrespective of channel opeation
+	be.mu.Lock()
+	be.calls[t.ID]++
+	be.mu.Unlock()
+
 	select {
 	case be.started <- t.ID:
-		be.mu.Lock()
-		be.calls[t.ID]++
-		be.mu.Unlock()
 	case <-ctx.Done():
 		return health.WorkloadStatus{}, ctx.Err()
 	}
+	// block the worker until context is cancelled
 	<-ctx.Done()
 	return health.WorkloadStatus{}, ctx.Err()
 }
@@ -197,6 +200,85 @@ func TestExecutorConstructor(t *testing.T) {
 				if executr.evaluator != tc.evaluator {
 					t.Errorf("expecting evaluator to be %v, got %v", tc.evaluator, executr.evaluator)
 				}
+			}
+		})
+	}
+}
+
+// test constructor options
+func TestExecutor_Constructor_Options(t *testing.T) {
+	// test observer
+	to := &testObserver{
+		producerDuration: 100,
+		totalEnqueueTime: 30,
+		maxQueueDepth:    2,
+	}
+	// test observer
+	to2 := &testObserver{
+		producerDuration: 80,
+		totalEnqueueTime: 20,
+		maxQueueDepth:    2,
+	}
+
+	// cases
+	tests := []struct {
+		name         string
+		opts         []Option
+		wantObserver Observer
+	}{
+		{
+			name:         "no-option",
+			wantObserver: noopObserver{},
+		},
+		{
+			name: "custom-observer",
+			opts: []Option{
+				WithObserver(to),
+			},
+			wantObserver: to,
+		},
+		{
+			name: "custom-observer-with-nil-param",
+			opts: []Option{
+				WithObserver(nil),
+			},
+			wantObserver: noopObserver{},
+		},
+		{
+			name: "custom-observers-with-nil-param",
+			opts: []Option{
+				WithObserver(to), WithObserver(nil),
+			},
+			wantObserver: to,
+		},
+		{
+			name: "two-custom-observers",
+			opts: []Option{
+				WithObserver(to), WithObserver(to2),
+			},
+			wantObserver: to2,
+		},
+		{
+			name:         "nil-option",
+			opts:         []Option{nil},
+			wantObserver: noopObserver{},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			executr, err := New(2, 4, &fakeEvaluator{}, tc.opts...)
+
+			// assertions
+			if err != nil {
+				t.Fatalf("expecting nil error, but got %v", err)
+			}
+			// assert executor
+			if executr == nil {
+				t.Fatalf("expecting executor to be non-nil, but got nil")
+			}
+			if executr.observer != tc.wantObserver {
+				t.Errorf("expecting existing/default observer of %v, got %v", tc.wantObserver, executr.observer)
 			}
 		})
 	}
